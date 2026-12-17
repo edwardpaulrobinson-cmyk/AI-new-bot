@@ -32,13 +32,10 @@ from utils import parse_file
 
 try:
     import config
-    _BASE_FILE = config.BASE_CONTEXT_FILE
 
     def _cfg(name, default):
         return config.get_secret(name) or default
 except Exception:
-    _BASE_FILE = None
-
     def _cfg(name, default):
         return os.environ.get(name) or default
 
@@ -90,6 +87,35 @@ def chunk_text(text: str, source: str, max_words: int = None):
     """
     max_words = max_words or MAX_CHUNK_WORDS
     blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+
+    # A block BIGGER than max_words used to be emitted whole, so a Word file written
+    # without empty paragraphs became a single chunk of the entire document (one file
+    # here was 10,102 words in one chunk). Such a chunk matches every query weakly,
+    # never matches a specific fact precisely, and swallows the context window when it
+    # is retrieved. Split oversized blocks on line boundaries, then sentence
+    # boundaries, so no chunk can exceed max_words.
+    split_blocks = []
+    for b in blocks:
+        if len(b.split()) <= max_words:
+            split_blocks.append(b)
+            continue
+        units = [u for u in re.split(r"\n", b) if u.strip()]
+        units = [p for u in units for p in (
+            [u] if len(u.split()) <= max_words else re.split(r"(?<=[.!?])\s+", u))]
+        part, pw = [], 0
+        for u in units:
+            w = len(u.split())
+            if part and pw + w > max_words:
+                split_blocks.append("\n".join(part))
+                part, pw = [], 0
+            part.append(u)
+            pw += w
+            # A single unit longer than max_words (a giant table row) is kept whole:
+            # splitting mid-row would strip it of the column it belongs to.
+        if part:
+            split_blocks.append("\n".join(part))
+    blocks = split_blocks
+
     chunks, cur, cur_words = [], [], 0
 
     def flush():
@@ -116,8 +142,6 @@ def build_chunks(kb_dir: str):
         path = os.path.join(kb_dir, filename)
         if not os.path.isfile(path) or filename.startswith((".", "~")):
             continue  # skip hidden files and Word/Excel ~$ lock files
-        if _BASE_FILE and filename == _BASE_FILE:
-            continue  # always-on baseline is injected separately, not indexed
         text = parse_file(path)
         if text and text.strip():
             all_chunks.extend(chunk_text(text, source=filename))

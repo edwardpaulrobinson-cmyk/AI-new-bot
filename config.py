@@ -4,7 +4,7 @@ config.py - Single source of truth for configuration and secrets.
 SECURITY MODEL
 --------------
 * Secrets are read from the environment, and support the Docker/K8s "*_FILE"
-  convention: if e.g. GROQ_API_KEY_FILE points to a mounted secret file, its
+  convention: if e.g. GEMINI_API_KEY_FILE points to a mounted secret file, its
   contents are used. This lets you use real secret stores instead of a flat .env.
 * On Streamlit Community Cloud, secrets live in st.secrets (not env vars), so
   get_secret() falls back to st.secrets last. Order: *_FILE > env var > st.secrets.
@@ -70,11 +70,9 @@ def get_secret(name: str) -> str | None:
 
 
 # --- LLM provider keys ---
+# Gemini is the only provider. Extra daily quota comes from additional Gemini keys
+# (GEMINI_API_KEY_2, _3, ...), which are discovered at runtime in build_clients().
 PROVIDER_ENV = {
-    "Cerebras": "CEREBRAS_API_KEY",
-    "Groq": "GROQ_API_KEY",
-    "SambaNova": "SAMBANOVA_API_KEY",
-    "OpenRouter": "OPENROUTER_API_KEY",
     "Gemini": "GEMINI_API_KEY",
 }
 
@@ -123,7 +121,6 @@ def all_secret_values() -> list:
 # --- Limits ---
 KB_DIR = os.environ.get("KB_DIR", "knowledge_base")
 # Always-on baseline document (included in every answer, excluded from the index).
-BASE_CONTEXT_FILE = os.environ.get("BASE_CONTEXT_FILE", "GNB_CRM_Baseline.md")
 ALLOWED_EXTENSIONS = {
     "pdf", "doc", "docx", "txt", "md", "csv", "xlsx", "xlsm", "pptx", "html", "htm",
 }
