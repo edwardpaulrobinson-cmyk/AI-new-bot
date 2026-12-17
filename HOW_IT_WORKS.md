@@ -126,23 +126,32 @@ flowchart LR
 
 ---
 
-## 5. How the bot never goes down — the "waterfall"
+## 5. Which AI answers, and what happens when a key runs out
 
-The assistant is connected to **five** AI providers. If one is busy, rate-limited,
-or having an outage, it automatically slides to the next — the user never sees an
-error. This is why it stays reliable.
+The assistant runs on **Gemini only**. A single vendor means one set of model
+behaviours to tune against and one place to look when an answer is wrong.
+
+Capacity comes from stacking Gemini API keys rather than from other vendors. Set
+`GEMINI_API_KEY`, and optionally `GEMINI_API_KEY_2`, `_3` and so on. When a key is
+rate-limited or has hit its daily cap, the app moves to the next key in order and the
+user sees nothing.
 
 ```mermaid
 flowchart LR
-    Q["Question"] --> C1{"Cerebras"}
-    C1 -->|works| A["✅ Answer"]
-    C1 -->|busy/down| C2{"Groq"}
-    C2 -->|works| A
-    C2 -->|busy/down| C3{"SambaNova"}
-    C3 -->|busy/down| C4{"OpenRouter"}
-    C4 -->|busy/down| C5{"Gemini"}
-    C5 --> A
+    Q["Question"] --> K1{"GEMINI_API_KEY"}
+    K1 -->|works| A["✅ Answer"]
+    K1 -->|capped/down| K2{"GEMINI_API_KEY_2"}
+    K2 -->|works| A
+    K2 -->|capped/down| K3{"GEMINI_API_KEY_3"}
+    K3 --> A
 ```
+
+If every key fails, the user gets a plain apology rather than a wrong answer.
+
+> Previously this was a five-vendor waterfall (Cerebras → Groq → SambaNova →
+> OpenRouter → Gemini). That was removed before go-live: answer quality varied by
+> whichever vendor happened to pick up the request, which made the house rules
+> impossible to tune reliably.
 
 ---
 

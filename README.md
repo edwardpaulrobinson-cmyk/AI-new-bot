@@ -4,8 +4,9 @@ A Streamlit chatbot that answers questions over your own documents, hardened for
 server hosting. See `SECURITY.md` for the full security posture.
 
 ## Features
-- Multi-provider "waterfall" LLM router (Cerebras -> Groq -> SambaNova ->
-  OpenRouter -> Gemini) with automatic failover.
+- Gemini-only LLM backend. Multiple Gemini keys can be supplied
+  (GEMINI_API_KEY, GEMINI_API_KEY_2, ...) and are used in order, so a key that
+  hits its daily cap rolls to the next.
 - Two answer modes: **Full context** or **Smart retrieval (RAG)** (semantic when
   a Gemini key is present, keyword fallback otherwise).
 - All secrets from environment; bcrypt admin login; upload + rate-limit hardening.
@@ -15,7 +16,7 @@ server hosting. See `SECURITY.md` for the full security posture.
 ```bash
 cp .env.example .env
 python scripts/hash_password.py     # generates ADMIN_PASSWORD_HASH
-# edit .env: paste the hash and at least one provider API key
+# edit .env: paste the hash and your GEMINI_API_KEY
 ```
 
 ## 2. Run locally (dev)
@@ -41,7 +42,7 @@ docker compose up -d --build
 1. Move rate-limit/login state to Redis for multi-instance deployments.
 2. Move the vector index to a hosted store (pgvector/Pinecone) for persistence
    and sharing across instances.
-3. Add a paid provider to the waterfall for guaranteed throughput.
+3. Move to a paid Gemini tier for guaranteed throughput.
 4. Front with SSO/OIDC for per-user identity.
 
 ## SSO / OIDC login (optional, recommended)

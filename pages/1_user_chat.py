@@ -4,7 +4,6 @@ import re
 import sys
 
 import streamlit as st
-from openai import OpenAI
 from google import genai
 from google.genai import types
 
@@ -17,7 +16,7 @@ from email_escalation import send_escalation
 from utils import parse_file
 from security import safe_error, check_rate_limit
 
-# Diagnostics = the provider waterfall, retrieval chunk count, the "Show retrieved
+# Diagnostics = the Gemini key status, retrieval chunk count, the "Show retrieved
 # passages" demo panel, AND Streamlit's own Deploy button / hamburger menu / footer.
 # All of that is for admins/devs only and is HIDDEN from end users by default.
 # While testing, set SHOW_DIAGNOSTICS=1 in .env to reveal them; remove it before go-live.
@@ -89,16 +88,8 @@ KB_DIR = config.KB_DIR
 user_id = (getattr(getattr(st, "user", None), "email", "") or "local")
 
 # --- Model names (all overridable via .env, no code edits needed) ---
-CEREBRAS_MODEL = config.get_secret("CEREBRAS_MODEL") or "llama3.1-8b"
-GROQ_MODEL = config.get_secret("GROQ_MODEL") or "llama-3.3-70b-versatile"
-SAMBANOVA_MODEL = config.get_secret("SAMBANOVA_MODEL") or "Meta-Llama-3.1-8B-Instruct"
-OPENROUTER_MODEL = config.get_secret("OPENROUTER_MODEL") or "moonshotai/kimi-k2.5"
 GEMINI_MODEL = config.get_secret("GEMINI_MODEL") or "gemini-3.5-flash"
-OPENROUTER_VISION_MODEL = config.get_secret("OPENROUTER_VISION_MODEL") or "google/gemma-4-31b-it:free"
 
-# GLM via Z.ai direct (OpenAI-compatible endpoint — no OpenRouter markup).
-ZAI_MODEL = config.get_secret("ZAI_MODEL") or "glm-5.2"
-ZAI_BASE_URL = config.get_secret("ZAI_BASE_URL") or "https://api.z.ai/api/paas/v4"
 
 # Relevance gate: minimum SEMANTIC similarity (0..1) between the question and the
 # best-matching passage before we bother treating the knowledge base as relevant.
@@ -111,43 +102,36 @@ ZAI_BASE_URL = config.get_secret("ZAI_BASE_URL") or "https://api.z.ai/api/paas/v
 # retrieved passages" demo panel and tune from .env if needed.
 RELEVANCE_MIN = float(config.get_secret("RELEVANCE_MIN") or "0.32")
 
-# Per-provider request timeout (seconds). Lower = the waterfall abandons a dead or
-# overloaded provider faster and reaches a working one sooner. A healthy Gemini/Groq
-# answer usually returns in well under this. Tunable via .env REQUEST_TIMEOUT.
+# Request timeout (seconds). Lower = a stalled Gemini call is abandoned sooner and the
+# next key is tried. A healthy answer usually returns in well under this.
+# Tunable via .env REQUEST_TIMEOUT.
 REQUEST_TIMEOUT = int(config.get_secret("REQUEST_TIMEOUT") or "25")
 
-# --- Provider priority: BEST first, worst last (overridable via .env PROVIDER_ORDER) ---
-# Used for the ANSWER stage, where quality matters most (Gemini first).
-DEFAULT_ORDER = ["Gemini", "Zai", "OpenRouter", "Groq", "SambaNova", "Cerebras"]
+# --- Provider order ---
+# Gemini only. The former multi-vendor waterfall (Cerebras/Groq/SambaNova/OpenRouter/
+# Zai) has been removed for the live app: one vendor, one set of model behaviours, one
+# place to look when an answer is wrong. The ordering machinery is kept because extra
+# Gemini API keys still form a chain -- GEMINI_API_KEY, GEMINI_API_KEY_2, ... -- so a
+# key that hits its daily cap rolls to the next.
+#
+# Leave PROVIDER_ORDER / TRIAGE_PROVIDER_ORDER unset and the keys are used in the order
+# they are discovered. Set them only to force a specific key first, e.g. "Gemini2,Gemini".
 _order = config.get_secret("PROVIDER_ORDER")
-PROVIDER_ORDER = [p.strip() for p in _order.split(",")] if _order else DEFAULT_ORDER
+PROVIDER_ORDER = [p.strip() for p in _order.split(",")] if _order else []
 
-# --- Triage priority: CHEAP / high-limit providers FIRST (overridable via .env
-# TRIAGE_PROVIDER_ORDER) ---
-# Triage is a tiny yes/no classification, so it should NOT burn the scarcest, best
-# model. Putting the small/fast providers first here reserves Gemini's low daily free
-# quota (e.g. 20 requests/day) for the actual answers. Triage fails open to ANSWER, so
-# a weaker model getting it slightly wrong just reverts to normal answering.
 _torder = config.get_secret("TRIAGE_PROVIDER_ORDER")
-TRIAGE_ORDER = [p.strip() for p in _torder.split(",")] if _torder else \
-    ["Cerebras", "SambaNova", "Groq", "OpenRouter", "Zai", "Gemini"]
+TRIAGE_ORDER = [p.strip() for p in _torder.split(",")] if _torder else []
 
 
 def build_clients():
-    keys = config.provider_keys()
-    clients, health = {}, {p: "Missing" for p in config.PROVIDER_ENV}
-    if "Cerebras" in keys:
-        clients["Cerebras"] = {"client": OpenAI(base_url="https://api.cerebras.ai/v1", api_key=keys["Cerebras"]), "model": CEREBRAS_MODEL}; health["Cerebras"] = "Active"
-    if "Groq" in keys:
-        clients["Groq"] = {"client": OpenAI(base_url="https://api.groq.com/openai/v1", api_key=keys["Groq"]), "model": GROQ_MODEL}; health["Groq"] = "Active"
-    if "SambaNova" in keys:
-        clients["SambaNova"] = {"client": OpenAI(base_url="https://api.sambanova.ai/v1", api_key=keys["SambaNova"]), "model": SAMBANOVA_MODEL}; health["SambaNova"] = "Active"
-    if "OpenRouter" in keys:
-        clients["OpenRouter"] = {"client": OpenAI(base_url="https://openrouter.ai/api/v1", api_key=keys["OpenRouter"]), "model": OPENROUTER_MODEL}; health["OpenRouter"] = "Active"
-    # Gemini supports MULTIPLE keys for extra daily quota: GEMINI_API_KEY, then
-    # GEMINI_API_KEY_2, GEMINI_API_KEY_3, ... Each becomes its own waterfall entry
-    # (Gemini, Gemini2, ...) using the same model; when one hits its daily cap the
-    # waterfall rolls to the next.
+    """Build the Gemini client chain.
+
+    Gemini supports MULTIPLE keys for extra daily quota: GEMINI_API_KEY, then
+    GEMINI_API_KEY_2, GEMINI_API_KEY_3, ... Each becomes its own entry (Gemini,
+    Gemini2, ...) using the same model; when one hits its daily cap the chain rolls
+    to the next. This is the only failover in the app.
+    """
+    clients, health = {}, {}
     _gk = config.get_secret("GEMINI_API_KEY")
     _gemini_keys = [("Gemini", _gk)] if _gk else []
     _n = 2
@@ -157,18 +141,19 @@ def build_clients():
             break
         _gemini_keys.append((f"Gemini{_n}", _k))
         _n += 1
+    if not _gemini_keys:
+        health["Gemini"] = "Missing"
     for _gname, _gkey in _gemini_keys:
-        clients[_gname] = {"client": genai.Client(api_key=_gkey, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT * 1000)), "model": GEMINI_MODEL, "kind": "gemini"}
+        clients[_gname] = {
+            "client": genai.Client(api_key=_gkey, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT * 1000)),
+            "model": GEMINI_MODEL,
+            "kind": "gemini",
+        }
         health[_gname] = "Active"
-    # GLM via Z.ai direct — detected independently of config.provider_keys() so no
-    # change to config.py is needed. OpenAI-compatible, so it uses the standard path.
-    zai_key = config.get_secret("ZAI_API_KEY")
-    if zai_key:
-        clients["Zai"] = {"client": OpenAI(base_url=ZAI_BASE_URL, api_key=zai_key), "model": ZAI_MODEL}; health["Zai"] = "Active"
     if SHOW_DIAGNOSTICS:
         with st.sidebar:
-            st.divider(); st.subheader("API Waterfall Status")
-            st.caption("Tried top to bottom (best first)")
+            st.divider(); st.subheader("Gemini Key Status")
+            st.caption("Tried top to bottom; next key is used when one hits its cap")
             ordered_health = [p for p in PROVIDER_ORDER if p in health] + [p for p in health if p not in PROVIDER_ORDER]
             for api in ordered_health:
                 status = health[api]
@@ -178,7 +163,7 @@ def build_clients():
 
 available_clients = build_clients()
 if not available_clients:
-    st.error("Service unavailable: no AI providers are configured.")
+    st.error("Service unavailable: GEMINI_API_KEY is not configured.")
     st.stop()
 
 gemini_key = config.get_secret("GEMINI_API_KEY")
@@ -212,7 +197,7 @@ def triage_question(question, context_text, recent=""):
     """STAGE 1 of a two-stage answer. A fast routing step that decides HOW to handle
     the question BEFORE any answer is written, so 'ask a clarifying question' can no
     longer lose to 'just answer' (they're now separate calls, not one prompt doing
-    both). Runs through the same provider waterfall (non-streaming, 60s timeout).
+    both). Runs through the same Gemini key chain (non-streaming, 60s timeout).
 
     Returns one of:
         "ANSWER"                 -> single clear task; go generate the steps.
@@ -244,7 +229,7 @@ Rules:
 
 - Never ask a clarifying question unless it changes the final answer. If every possible answer would still be NONE, return NONE immediately.
 
-- A report that something is NOT WORKING, not arriving, not showing or has stopped (e.g. "I'm not getting enquiries", "nothing happens when I click X") is NOT automatically NONE. Ask yourself what task the user is really trying to achieve, and whether the passages document that task or document a rule about this kind of problem. If either is present, return ANSWER. Return NONE only when the passages hold neither.
+- A report that something is NOT WORKING, not arriving, not showing or has stopped (e.g. "I'm not getting any records", "nothing happens when I click X") is NOT automatically NONE. Ask yourself what task the user is really trying to achieve, and whether the passages document that task or document a rule about this kind of problem. If either is present, return ANSWER. Return NONE only when the passages hold neither.
 
 - Output nothing but that single line."""
 
@@ -255,19 +240,11 @@ Rules:
 
     for name, pdata in _ordered_clients(TRIAGE_ORDER):
         try:
-            if pdata.get("kind") == "gemini":
-                resp = pdata["client"].models.generate_content(
-                    model=pdata["model"],
-                    contents=[types.Content(role="user", parts=[types.Part.from_text(text=user)])],
-                    config=types.GenerateContentConfig(system_instruction=sys_rules, temperature=0.0))
-                out = (getattr(resp, "text", "") or "").strip()
-            else:
-                resp = pdata["client"].chat.completions.create(
-                    model=pdata["model"],
-                    messages=[{"role": "system", "content": sys_rules},
-                              {"role": "user", "content": user}],
-                    temperature=0.0, timeout=REQUEST_TIMEOUT)
-                out = ((resp.choices[0].message.content or "") if resp.choices else "").strip()
+            resp = pdata["client"].models.generate_content(
+                model=pdata["model"],
+                contents=[types.Content(role="user", parts=[types.Part.from_text(text=user)])],
+                config=types.GenerateContentConfig(system_instruction=sys_rules, temperature=0.0))
+            out = (getattr(resp, "text", "") or "").strip()
             if out:
                 return out
         except Exception as e:
@@ -513,12 +490,12 @@ if prompt := st.chat_input("Ask a question (attach files above if needed)..."):
             system_instruction = _build_system_instruction(verified_block, background)
             text, engine = media.answer_with_images(
                 system_instruction, full_prompt, images, gemini_key,
-                clients=available_clients, vision_model=OPENROUTER_VISION_MODEL)
+                clients=available_clients)
             if text:
                 answer, success, provider_used = _clean_answer(text), True, engine
             else:
-                answer = ("I couldn't read that screenshot — image understanding needs Gemini or an "
-                          "OpenRouter vision model configured. You can also type the details.")
+                answer = ("I couldn't read that screenshot — image understanding needs a working "
+                          "Gemini key. You can also type the details.")
                 success, provider_used = True, "none (no vision)"
             placeholder.markdown(answer)
 
@@ -551,29 +528,18 @@ if prompt := st.chat_input("Ask a question (attach files above if needed)..."):
                 else:
                     system_instruction = _build_system_instruction(verified_block, background)
 
-                # --- STAGE 2: generate the answer through the provider waterfall ---
+                # --- STAGE 2: generate the answer (Gemini; next key on failure) ---
                 for i, (name, pdata) in enumerate(_ordered_clients()):
                     placeholder.markdown("*(Thinking...)*" if i == 0 else "*(Still working on it...)*")
                     try:
-                        answer = ""
-                        if pdata.get("kind") == "gemini":
-                            contents = []
-                            for msg in hist:
-                                contents.append(types.Content(role=msg["role"], parts=[types.Part.from_text(text=msg["content"])]))
-                            contents.append(types.Content(role="user", parts=[types.Part.from_text(text=full_prompt)]))
-                            resp = pdata["client"].models.generate_content(
-                                model=pdata["model"], contents=contents,
-                                config=types.GenerateContentConfig(system_instruction=system_instruction, temperature=0.1))
-                            answer = getattr(resp, "text", "") or ""
-                        else:
-                            api_msgs = [{"role": "system", "content": system_instruction}]
-                            for msg in hist:
-                                api_msgs.append({"role": "assistant" if msg["role"] == "model" else msg["role"], "content": msg["content"]})
-                            api_msgs.append({"role": "user", "content": full_prompt})
-                            resp = pdata["client"].chat.completions.create(
-                                model=pdata["model"], messages=api_msgs, temperature=0.1, timeout=REQUEST_TIMEOUT)
-                            answer = (resp.choices[0].message.content or "") if resp.choices else ""
-                        answer = _clean_answer(answer)
+                        contents = []
+                        for msg in hist:
+                            contents.append(types.Content(role=msg["role"], parts=[types.Part.from_text(text=msg["content"])]))
+                        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=full_prompt)]))
+                        resp = pdata["client"].models.generate_content(
+                            model=pdata["model"], contents=contents,
+                            config=types.GenerateContentConfig(system_instruction=system_instruction, temperature=0.1))
+                        answer = _clean_answer(getattr(resp, "text", "") or "")
                         if answer.strip():
                             placeholder.markdown(answer)
                             success = True

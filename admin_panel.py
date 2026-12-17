@@ -21,10 +21,6 @@ import interaction_log
 # Published free-tier reference limits (approximate, for context only).
 FREE_DAILY = {
     "Gemini": "~1,500 req/day · 250k tokens/min",
-    "Groq": "~14,400 req/day",
-    "OpenRouter": "~50 req/day (free)",
-    "Cerebras": "~1M tokens/day",
-    "SambaNova": "small free tier",
 }
 
 
