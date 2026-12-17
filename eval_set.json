@@ -1,5 +1,82 @@
 [
-  {"question": "how do I fetch enquiries from Zoopla?", "expect_source": "enquiry"},
-  {"question": "how do I add a new property?", "expect_source": "add"},
-  {"question": "how do I market a property?", "expect_source": "add"}
+  {
+    "question": "how do I fetch enquiries from Zoopla?",
+    "expect_source": "enquiry"
+  },
+  {
+    "question": "how do I add a new property?",
+    "expect_source": "add"
+  },
+  {
+    "question": "how do I market a property?",
+    "expect_source": "add"
+  },
+  {
+    "question": "my landlord wants paying into a different account",
+    "expect_source": "bank"
+  },
+  {
+    "question": "tenant handed back the keys, where do I log that?",
+    "expect_source": "keys"
+  },
+  {
+    "question": "gas certificate is about to run out, how do I find the rest?",
+    "expect_source": "utility_certificate"
+  },
+  {
+    "question": "I need to chase applicants we have ignored this week",
+    "expect_source": "contacts_letting"
+  },
+  {
+    "question": "the landlord accepted the offer, what happens next",
+    "expect_source": "letting_offers"
+  },
+  {
+    "question": "nobody has been to the house in a year",
+    "expect_source": "periodic_inspections"
+  },
+  {
+    "question": "I want to send the tenant a text to remind them of the time",
+    "expect_source": "letting_viewings"
+  },
+  {
+    "question": "how do I take money off a tenant",
+    "expect_source": "dashboard"
+  },
+  {
+    "question": "I booked the appointment on the wrong day",
+    "expect_source": "diary"
+  },
+  {
+    "question": "valuation appointment went ahead, how do I mark it won",
+    "expect_source": "market_appraisal"
+  },
+  {
+    "question": "where is everything, I can't find the menu",
+    "expect_source": "launchpad"
+  },
+  {
+    "question": "property isn't showing on rightmove",
+    "expect_source": "publish"
+  },
+  {
+    "question": "I am not getting enquiries",
+    "expect_source": "enquiry"
+  },
+  {
+    "question": "how do I get a list of all my empty properties",
+    "expect_source": "properties_list"
+  },
+  {
+    "question": "which tenancies are ending soon",
+    "expect_source": "tenancies_list"
+  },
+  {
+    "question": "I typed the postcode but no address came up",
+    "expect_source": "add_property"
+  },
+  {
+    "question": "the asking price has changed",
+    "expect_source": "edit_property"
+  }
 ]
