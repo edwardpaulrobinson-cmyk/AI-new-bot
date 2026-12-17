@@ -121,7 +121,6 @@ def all_secret_values() -> list:
 # --- Limits ---
 KB_DIR = os.environ.get("KB_DIR", "knowledge_base")
 # Always-on baseline document (included in every answer, excluded from the index).
-BASE_CONTEXT_FILE = os.environ.get("BASE_CONTEXT_FILE", "GNB_CRM_Baseline.md")
 ALLOWED_EXTENSIONS = {
     "pdf", "doc", "docx", "txt", "md", "csv", "xlsx", "xlsm", "pptx", "html", "htm",
 }

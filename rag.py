@@ -32,13 +32,10 @@ from utils import parse_file
 
 try:
     import config
-    _BASE_FILE = config.BASE_CONTEXT_FILE
 
     def _cfg(name, default):
         return config.get_secret(name) or default
 except Exception:
-    _BASE_FILE = None
-
     def _cfg(name, default):
         return os.environ.get(name) or default
 
@@ -116,8 +113,6 @@ def build_chunks(kb_dir: str):
         path = os.path.join(kb_dir, filename)
         if not os.path.isfile(path) or filename.startswith((".", "~")):
             continue  # skip hidden files and Word/Excel ~$ lock files
-        if _BASE_FILE and filename == _BASE_FILE:
-            continue  # always-on baseline is injected separately, not indexed
         text = parse_file(path)
         if text and text.strip():
             all_chunks.extend(chunk_text(text, source=filename))

@@ -253,8 +253,6 @@ Rules:
     return "ANSWER"  # fail open — never block a good answer on a routing hiccup
 
 
-_base_path = os.path.join(KB_DIR, config.BASE_CONTEXT_FILE)
-base_text = parse_file(_base_path).strip() if os.path.exists(_base_path) else ""
 
 mode = "Smart retrieval (RAG)"
 if SHOW_DIAGNOSTICS:
@@ -357,16 +355,16 @@ USING ATTACHMENTS
 """
 
 
-def _build_system_instruction(verified_block, background):
+def _build_system_instruction(verified_block):
     """Assemble the full system prompt for the ANSWER stage. `verified_block` is the
     retrieved passages (+ attachments) when the KB covers the topic, or the
-    NO_MATCH_NOTE when it does not."""
+    NO_MATCH_NOTE when it does not. Everything the model may treat as fact comes from
+    the knowledge base -- there is no second, always-on source of content."""
     return (
         SYSTEM_RULES
         + "=== VERIFIED INFORMATION (trusted — answer from this) ===\n"
         + (verified_block if verified_block else NO_MATCH_NOTE)
-        + "\n====================================================="
-        + background)
+        + "\n=====================================================")
 
 
 uploads = st.file_uploader(
@@ -466,9 +464,6 @@ if prompt := st.chat_input("Ask a question (attach files above if needed)..."):
     else:
         verified_block = ""   # nothing grounded -> no-match path
 
-    background = ("\n\n=== GENERAL BACKGROUND (orientation only — NOT step-by-step instructions) ===\n"
-                  + base_text + "\n=====================================================") if base_text else ""
-
     # Cap history so long conversations don't bloat the request; ensure it starts
     # with a user turn (Gemini requires the first history item to be 'user').
     hist = st.session_state.messages[1:-1][-8:]
@@ -487,7 +482,7 @@ if prompt := st.chat_input("Ask a question (attach files above if needed)..."):
         if images:
             # Vision path is unchanged: screenshots go straight to the vision model.
             placeholder.markdown("*(Looking at your screenshot...)*")
-            system_instruction = _build_system_instruction(verified_block, background)
+            system_instruction = _build_system_instruction(verified_block)
             text, engine = media.answer_with_images(
                 system_instruction, full_prompt, images, gemini_key,
                 clients=available_clients)
@@ -524,9 +519,9 @@ if prompt := st.chat_input("Ask a question (attach files above if needed)..."):
                 st.session_state.clarify_streak = 0   # answered -> reset the loop counter
                 # NONE -> force the honest no-invent instruction; ANSWER -> normal grounded steps.
                 if route.upper().startswith("NONE"):
-                    system_instruction = _build_system_instruction("", background)
+                    system_instruction = _build_system_instruction("")
                 else:
-                    system_instruction = _build_system_instruction(verified_block, background)
+                    system_instruction = _build_system_instruction(verified_block)
 
                 # --- STAGE 2: generate the answer (Gemini; next key on failure) ---
                 for i, (name, pdata) in enumerate(_ordered_clients()):
